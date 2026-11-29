@@ -1,6 +1,6 @@
 """跨模块数据流编排测试。
 
-测试所有 8 条数据流：
+测试所有 9 条数据流：
   1. complete_tournament_round  - 完整轮次编排
   2. handle_protest_full        - 完整申诉处理
   3. team_registration          - 队伍注册全流程
@@ -9,6 +9,7 @@
   6. score_to_ranking_sync      - 成绩排名同步
   7. match_day_orchestration    - 比赛日编排
   8. tournament_closeout        - 赛事闭幕归档
+  9. rehearsal_handover         - 彩排物资交接（器材报损 × 仪式验收）
 """
 from __future__ import annotations
 
@@ -33,9 +34,9 @@ class TestDataFlowRegistry:
     """数据流注册表测试。"""
 
     def test_all_flows_registered(self):
-        """所有流速返回 8 条。"""
+        """所有流速返回 9 条。"""
         flows = list_flows()
-        assert len(flows) == 8, "应有 8 条数据流"
+        assert len(flows) == 9, "应有 9 条数据流"
 
     def test_flow_names_unique(self):
         """数据流名称不重复。"""

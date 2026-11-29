@@ -327,6 +327,7 @@ def cross_module_snapshot() -> dict[str, Any]:
     modules = [
         "schedule", "score", "ranking", "protest", "venue",
         "doping", "team_checkin", "team",
+        "equipment", "damage_receipt", "ceremony",
     ]
 
     result: dict[str, Any] = {
@@ -392,6 +393,34 @@ def cross_module_snapshot() -> dict[str, Any]:
                     "to": "ranking",
                     "description": f"检测单 {d['id']}（{result_str}）冻结 {frozen_rankings} 条排名",
                     "count": frozen_rankings,
+                })
+
+    # 器材报损 → 报损交接回条 → 开闭幕式验收 的关联链路
+    receipts = store.rows("damage_receipt")
+    open_receipts = [r for r in receipts if r.get("status") in ("待验收", "已签收")]
+    if open_receipts:
+        result["links"].append({
+            "from": "equipment",
+            "to": "damage_receipt",
+            "description": f"有 {len(open_receipts)} 张报损交接回条等待库房/仪式验收",
+            "count": len(open_receipts),
+        })
+    for receipt in receipts:
+        ceremony_id = str(receipt.get("关联仪式", ""))
+        if ceremony_id:
+            ceremony = next(
+                (c for c in store.rows("ceremony") if str(c.get("id", "")) == ceremony_id),
+                None,
+            )
+            if ceremony is not None:
+                result["links"].append({
+                    "from": "damage_receipt",
+                    "to": "ceremony",
+                    "description": (
+                        f"回条 {receipt.get('回条编号', '')} 关联仪式单"
+                        f" {ceremony_id}（{ceremony.get('仪式类型', '')}）验收读取"
+                    ),
+                    "count": 1,
                 })
 
     return result

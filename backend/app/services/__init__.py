@@ -11,6 +11,7 @@ from app.services.protest import ProtestService
 from app.services.venue import VenueService
 from app.services.referee import RefereeService
 from app.services.equipment import EquipmentService
+from app.services.damage_receipt import DamageReceiptService
 from app.services.volunteer import VolunteerService
 from app.services.media import MediaService
 from app.services.broadcast import BroadcastService
@@ -33,6 +34,7 @@ SERVICES: dict[str, BaseModuleService] = {
     "venue": VenueService(),
     "referee": RefereeService(),
     "equipment": EquipmentService(),
+    "damage_receipt": DamageReceiptService(),
     "volunteer": VolunteerService(),
     "media": MediaService(),
     "broadcast": BroadcastService(),

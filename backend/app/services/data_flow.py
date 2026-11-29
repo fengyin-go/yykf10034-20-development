@@ -579,6 +579,151 @@ def flow_tournament_closeout(params: str | None = None) -> dict[str, Any]:
 
 
 # ═══════════════════════════════════════════════════════════════
+# 数据流 9：彩排物资交接流程（器材报损 × 开闭幕式验收）
+# 场景：开幕彩排领用 A、B 两只扩音器 → 归还时 A 完好到库、B 报损
+#       → 库房验收与报损回条 → 下一段彩排只先领 A → 补入 C 后交班
+# 规则：
+#   - 待验收的 A 可被仪式直接接收（下一段彩排先用一只）
+#   - B 报损送达两次只扣一件，损坏件不能补足清单
+#   - 验收页面读取报损交接回条，两件有效设备齐备方可交班
+# ═══════════════════════════════════════════════════════════════
+def flow_rehearsal_handover(params: str | None = None) -> dict[str, Any]:
+    """彩排物资交接：归还验收 → 报损回条 → 仪式领取 → 补件交班。"""
+    steps: list[dict[str, Any]] = []
+    equipment_service = service_for("equipment")
+    ceremony_service = service_for("ceremony")
+    if equipment_service is None or ceremony_service is None:
+        return {"error": "equipment 或 ceremony 服务未注册", "steps": steps}
+
+    order_no = (params or "LY-20261008-01").strip()
+
+    def _find(name: str):
+        for row in store.rows("equipment"):
+            if str(row.get("器材名称", "")) == name and str(row.get("领用单号", "")) == order_no:
+                return row
+        return None
+
+    speaker_a = _find("扩音器A")
+    speaker_b = _find("扩音器B")
+    if speaker_a is None or speaker_b is None:
+        steps.append({
+            "step": "定位领用单器材",
+            "status": "fail",
+            "reason": f"领用单「{order_no}」上缺少扩音器A/B 示例数据",
+        })
+        return {"flow": "rehearsal_handover", "steps": steps,
+                "summary": {"result": "missing_seed"}, "timestamp": _now()}
+
+    def _apply(row: dict[str, Any], action: str, remark: str = "") -> dict[str, Any]:
+        entry, message = equipment_service.run_action(int(row["id"]), action, remark)
+        steps.append({
+            "step": f"{row.get('器材名称')} - {action}",
+            "status": "ok" if entry else "fail",
+            "entry_id": row.get("id"),
+            "message": message,
+        })
+        return {"ok": entry is not None, "message": message}
+
+    # Step 1: A、B 归还到一半——A 先到库待验收
+    if str(speaker_a.get("status")) == "已领用":
+        _apply(speaker_a, "确认归还", order_no)
+    else:
+        steps.append({"step": "扩音器A - 确认归还", "status": "skipped",
+                      "reason": f"当前状态 {speaker_a.get('status')}"})
+
+    # Step 2: B 的报损迟到——先报损再尝试归还，验证冲突拦截
+    loss_note = "扬声器无声，外壳破损"
+    if str(speaker_b.get("status")) == "已领用":
+        _apply(speaker_b, "标记待查损", loss_note)
+    blocked_return = equipment_service.run_action(int(speaker_b["id"]), "确认归还", order_no)
+    steps.append({
+        "step": "扩音器B - 报损后再归还（应拦截）",
+        "status": "warning" if blocked_return[0] is None else "fail",
+        "message": blocked_return[1],
+    })
+
+    # Step 3: 同一件报损第二次送达——回条只累计次数，库存只扣一件
+    if str(speaker_b.get("status")) == "待查损":
+        second_loss = equipment_service.run_action(int(speaker_b["id"]), "标记待查损", loss_note)
+        steps.append({
+            "step": "扩音器B - 报损重复送达",
+            "status": "ok" if second_loss[0] else "fail",
+            "message": second_loss[1],
+        })
+    else:
+        steps.append({"step": "扩音器B - 报损重复送达", "status": "skipped",
+                      "reason": f"当前状态 {speaker_b.get('status')}，回条送达次数已保留"})
+    receipt = next(
+        (r for r in store.rows("damage_receipt") if int(r.get("器材编号", 0)) == int(speaker_b["id"])),
+        None,
+    )
+    # Step 4: B 核实报损，回条同步办结
+    if str(speaker_b.get("status")) == "待查损":
+        _apply(speaker_b, "报损器材", "核实：功放模块烧毁")
+
+    # Step 5: 下一段临时只需一只——先在验收页面判断待验收的 A 能否先领取
+    ceremony = next(
+        (c for c in store.rows("ceremony") if str(c.get("关联领用单号", "")) == order_no),
+        None,
+    )
+    interim: dict[str, Any] = {}
+    if ceremony is not None:
+        interim = ceremony_service.acceptance_report(int(ceremony["id"]))
+        steps.append({
+            "step": "仪式验收读取（A 仍待验收，临时只需1只）",
+            "status": "ok",
+            "verdict": interim.get("verdict"),
+            "valid_count": interim.get("valid_count"),
+            "can_take_now": [i.get("器材名称") for i in interim.get("can_take_now", [])],
+            "open_warehouse": interim.get("open_warehouse"),
+        })
+
+    # Step 6: 仪式先收走能用的 A（待验收 → 仪式接收 → 再次领用）
+    if str(speaker_a.get("status")) == "待验收":
+        _apply(speaker_a, "仪式接收", "下一段彩排先领取一只")
+    else:
+        steps.append({"step": "扩音器A - 仪式接收", "status": "skipped",
+                      "reason": f"当前状态 {speaker_a.get('status')}"})
+
+    # Step 7: 补入完好的 C，并核对两件有效设备后交班
+    speaker_c = next(
+        (r for r in store.rows("equipment") if str(r.get("器材名称", "")) == "扩音器C"),
+        None,
+    )
+    if speaker_c is not None and str(speaker_c.get("status")) == "可用":
+        steps.append({"step": "扩音器C - 补入完好件", "status": "ok",
+                      "message": "C 已在库可用，计入有效设备"})
+    final_report = (
+        ceremony_service.acceptance_report(int(ceremony["id"])) if ceremony is not None else {}
+    )
+    steps.append({
+        "step": "彩排交班核对（需2只有效设备）",
+        "status": "ok" if final_report.get("handover_ready") else "warning",
+        "verdict": final_report.get("verdict"),
+        "valid_count": final_report.get("valid_count"),
+        "damaged_blocked": [i.get("器材名称") for i in final_report.get("damaged_blocked", [])],
+        "receipt_count": final_report.get("receipt_count"),
+        "unique_loss_count": final_report.get("unique_loss_count"),
+    })
+
+    return {
+        "flow": "rehearsal_handover",
+        "description": "彩排物资交接：归还验收 + 报损回条 + 仪式验收 + 补件交班",
+        "steps": steps,
+        "summary": {
+            "order_no": order_no,
+            "receipt_deliveries": receipt.get("送达次数") if receipt else 0,
+            "unique_loss_count": final_report.get("unique_loss_count"),
+            "valid_equipment": final_report.get("valid_count"),
+            "required_equipment": final_report.get("required_count"),
+            "handover_ready": final_report.get("handover_ready"),
+            "interim_can_take": [i.get("器材名称") for i in interim.get("can_take_now", [])],
+        },
+        "timestamp": _now(),
+    }
+
+
+# ═══════════════════════════════════════════════════════════════
 # 数据流注册表
 # ═══════════════════════════════════════════════════════════════
 FLOW_REGISTRY: dict[str, Any] = {
@@ -590,6 +735,7 @@ FLOW_REGISTRY: dict[str, Any] = {
     "score_to_ranking_sync": flow_score_to_ranking_sync,
     "match_day_orchestration": flow_match_day_orchestration,
     "tournament_closeout": flow_tournament_closeout,
+    "rehearsal_handover": flow_rehearsal_handover,
 }
 
 
@@ -615,4 +761,5 @@ def list_flows() -> list[dict[str, str]]:
         {"name": "score_to_ranking_sync", "desc": "成绩排名同步：批量确认 → 重新计算排名"},
         {"name": "match_day_orchestration", "desc": "比赛日编排：赛程 + 裁判 + 直播 + 场地联动"},
         {"name": "tournament_closeout", "desc": "赛事闭幕：公布排名 → 证书制作 → 归档"},
+        {"name": "rehearsal_handover", "desc": "彩排物资交接：归还验收 + 报损回条 + 仪式验收"},
     ]

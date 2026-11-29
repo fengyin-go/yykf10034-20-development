@@ -2199,3 +2199,94 @@ SEED_ROWS: dict[str, list[dict[str, Any]]] = {'event': [{'id': 1,
                   '设计稿': '道德风尚-设计稿v3.pdf',
                   '发放记录': '',
                   '备注说明': '2026全国篮球锦标赛 道德风尚'}]}
+
+
+# ─────────────────────────────────────────────
+# 器材报损交接 / 开闭幕式验收 场景种子数据
+# 同一份领用单 LY-20261008-01 上有扩音器 A、B 两只：
+#   A 归还完好、B 归还途中报损；C 为后续补入的完好件。
+# ─────────────────────────────────────────────
+def _seed_equipment_handover() -> None:
+    equipment_rows = SEED_ROWS.setdefault("equipment", [])
+    for row in equipment_rows:
+        row.setdefault("领用单号", "")
+
+    next_id = max((int(row.get("id", 0)) for row in equipment_rows), default=0) + 1
+    handover_rows = [
+        {
+            "id": next_id,
+            "status": "已领用",
+            "pending": True,
+            "abnormal": False,
+            "器材名称": "扩音器A",
+            "规格型号": "AMP-A1",
+            "持用数量": 1,
+            "出借数量": 1,
+            "归还状态": "已领用",
+            "损坏情况": "",
+            "上次盘点": "2026-10-01",
+            "领用单号": "LY-20261008-01",
+            "备注说明": "开幕彩排领用，归还时核对完好",
+        },
+        {
+            "id": next_id + 1,
+            "status": "已领用",
+            "pending": True,
+            "abnormal": False,
+            "器材名称": "扩音器B",
+            "规格型号": "AMP-A1",
+            "持用数量": 1,
+            "出借数量": 1,
+            "归还状态": "已领用",
+            "损坏情况": "",
+            "上次盘点": "2026-10-01",
+            "领用单号": "LY-20261008-01",
+            "备注说明": "开幕彩排领用，归还途中报损",
+        },
+        {
+            "id": next_id + 2,
+            "status": "可用",
+            "pending": True,
+            "abnormal": False,
+            "器材名称": "扩音器C",
+            "规格型号": "AMP-A1",
+            "持用数量": 1,
+            "出借数量": 0,
+            "归还状态": "在库",
+            "损坏情况": "",
+            "上次盘点": "2026-10-01",
+            "领用单号": "",
+            "备注说明": "补入的完好扩音器，用于补足彩排交班",
+        },
+    ]
+    equipment_rows.extend(handover_rows)
+
+    ceremony_rows = SEED_ROWS.setdefault("ceremony", [])
+    for row in ceremony_rows:
+        row.setdefault("关联领用单号", "")
+        row.setdefault("验收器材", "")
+        row.setdefault("验收数量", 0)
+    ceremony_id = max((int(row.get("id", 0)) for row in ceremony_rows), default=0) + 1
+    ceremony_rows.append({
+        "id": ceremony_id,
+        "status": "待确认",
+        "pending": True,
+        "abnormal": False,
+        "仪式类型": "开幕式彩排",
+        "举办日期": "2026-10-08",
+        "举办场地": "主体育馆",
+        "参与人员": "开闭幕式工作组、仪式负责人",
+        "节目流程": "彩排交班-扩音器2只",
+        "物资清单": "扩音器2只、旗帜、横幅",
+        "彩排时间": "2026-10-08 09:00",
+        "关联领用单号": "LY-20261008-01",
+        "验收器材": "扩音器",
+        "验收数量": 2,
+        "备注说明": "彩排交班必须核对两件有效设备，验收关联报损交接回条",
+    })
+
+    # 报损交接回条初始为空：由器材「标记待查损」动作按领用单生成，避免预置结论。
+    SEED_ROWS.setdefault("damage_receipt", [])
+
+
+_seed_equipment_handover()

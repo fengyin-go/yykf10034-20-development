@@ -73,6 +73,29 @@ def export_entries(
     )
 
 
+@router.get("/equipment/handover")
+def equipment_handover_overview() -> dict[str, Any]:
+    """库房交接总览：签收情况、等待验收、损坏冻结、可用库存与未结订单。"""
+    service = require_service("equipment")
+    handler = getattr(service, "handover_overview", None)
+    if handler is None:
+        raise HTTPException(status_code=404, detail="器材模块未提供交接总览")
+    return handler()
+
+
+@router.get("/ceremony/{entry_id}/acceptance")
+def ceremony_acceptance_report(entry_id: int) -> dict[str, Any]:
+    """开闭幕式验收页面：关联并读取报损交接回条与器材交接状态。"""
+    service = require_service("ceremony")
+    handler = getattr(service, "acceptance_report", None)
+    if handler is None:
+        raise HTTPException(status_code=404, detail="开闭幕式模块未提供物资验收")
+    report = handler(entry_id)
+    if not report.get("ok"):
+        raise HTTPException(status_code=404, detail=report.get("message", "仪式单不存在"))
+    return report
+
+
 @router.get("/{module}/{entry_id}", response_model=dict)
 def get_entry(module: str, entry_id: int) -> dict[str, Any]:
     service = require_service(module)
@@ -94,7 +117,7 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    entry, message = service.run_action(entry_id, payload.action.strip(), payload.remark)
     return ActionResult(ok=entry is not None, message=message, entry=entry)
 
 

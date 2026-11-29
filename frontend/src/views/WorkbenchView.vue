@@ -51,7 +51,7 @@
           <td>{{ row.status }}</td>
           <td class="row-actions">
             <button
-              v-for="action in meta.actions"
+              v-for="action in availableActions(row)"
               :key="action"
               class="link"
               type="button"
@@ -69,6 +69,12 @@
         </tr>
       </tbody>
     </table>
+
+    <!-- 器材模块：库房交接办理台 -->
+    <EquipmentHandoverPanel v-if="meta.key === 'equipment'" ref="handoverPanel" />
+
+    <!-- 开闭幕式模块：彩排物资验收台 -->
+    <CeremonyAcceptancePanel v-if="meta.key === 'ceremony'" />
 
     <div v-if="showCreate" class="modal-backdrop" data-testid="create-modal">
       <form class="modal" @submit.prevent="submitCreate">
@@ -139,6 +145,8 @@ import {
   fetchCrossModuleSnapshot,
   executeDataFlow,
 } from '@/api/backend-service'
+import EquipmentHandoverPanel from '@/views/EquipmentHandoverPanel.vue'
+import CeremonyAcceptancePanel from '@/views/CeremonyAcceptancePanel.vue'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
@@ -151,6 +159,26 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const handoverPanel = ref<InstanceType<typeof EquipmentHandoverPanel> | null>(null)
+
+// 器材交接状态机：按当前状态只暴露可办理的动作，避免前端出现必然冲突的操作。
+const ACTION_AVAILABILITY: Record<string, Record<string, string[]>> = {
+  equipment: {
+    草稿: ['领用器材'],
+    可用: ['领用器材'],
+    已领用: ['确认归还', '标记待查损'],
+    待验收: ['完好入库', '仪式接收', '标记待查损'],
+    待查损: ['标记待查损', '报损器材'],
+    已归还: ['领用器材'],
+    已报损: [],
+  },
+}
+
+function availableActions(row: EntryRow): string[] {
+  const matrix = ACTION_AVAILABILITY[meta.key]
+  if (!matrix) return meta.actions
+  return matrix[String(row.status)] ?? meta.actions
+}
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -207,6 +235,7 @@ async function runAction(action: string, row: EntryRow) {
     const result = await applyAction(meta.key, Number(row.id), action)
     if (!result.ok) throw new Error(result.message)
     await reload()
+    handoverPanel.value?.load()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
   }
@@ -238,6 +267,7 @@ const availableFlows = [
   { name: 'doping_investigation', desc: '兴奋剂调查' },
   { name: 'match_day_orchestration', desc: '比赛日编排' },
   { name: 'tournament_closeout', desc: '赛事闭幕归档' },
+  { name: 'rehearsal_handover', desc: '彩排物资交接' },
 ]
 
 async function loadCrossModule() {
